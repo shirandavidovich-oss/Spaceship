@@ -5543,8 +5543,8 @@ function botStill() {
   return true;
 }
 const TEST_TXT = {
-  he: { fight: "יורה עם נזק", safe: "יורה, בלי נזק", still: "אויב עומד", none: "בלי אויב", money: "💰 כסף ללא הגבלה", pickFoe: "🤖 בחר חללית למחשב", carrier: "🛸 הפשיטה", pickFoeOn: "🤖 הקש חללית למחשב (שוב: אקראי)", bodyRand: "🪐 גוף אקראי", noBody: "🚫 בלי גוף (החזק)", v3dOn: "🧊 תצוגת תלת־ממד: פועלת", v3dOff: "🧊 תצוגת תלת־ממד" },
-  en: { fight: "Fires & hurts", safe: "Fires, no harm", still: "Still enemy", none: "No enemy", money: "💰 Unlimited money", pickFoe: "🤖 Pick the computer's ship", carrier: "🛸 The raid", pickFoeOn: "🤖 Tap its ship (again: random)", bodyRand: "🪐 Random body", noBody: "🚫 No body (hold)", v3dOn: "🧊 3D view: on", v3dOff: "🧊 3D view" }
+  he: { fight: "יורה עם נזק", safe: "יורה, בלי נזק", still: "אויב עומד", none: "בלי אויב", money: "💰 כסף ללא הגבלה", pickFoe: "🤖 בחר חללית למחשב", carrier: "🛸 הפשיטה", raidFilm: "🎬 פשיטה חדשה (סרט)", pickFoeOn: "🤖 הקש חללית למחשב (שוב: אקראי)", bodyRand: "🪐 גוף אקראי", noBody: "🚫 בלי גוף (החזק)", v3dOn: "🧊 תצוגת תלת־ממד: פועלת", v3dOff: "🧊 תצוגת תלת־ממד" },
+  en: { fight: "Fires & hurts", safe: "Fires, no harm", still: "Still enemy", none: "No enemy", money: "💰 Unlimited money", pickFoe: "🤖 Pick the computer's ship", carrier: "🛸 The raid", raidFilm: "🎬 New raid (film)", pickFoeOn: "🤖 Tap its ship (again: random)", bodyRand: "🪐 Random body", noBody: "🚫 No body (hold)", v3dOn: "🧊 3D view: on", v3dOff: "🧊 3D view" }
 };
 // the chips: the four enemy modes on one row (one lit), the money under them
 function testChips() {
@@ -5552,7 +5552,8 @@ function testChips() {
   ["none", "still", "safe", "fight"].forEach((m, i) => list.push({ foe: m, x: x0 + i * (w + gap), y: R.y - h / 2, w, h }));
   const mw = (W - U * 0.06 - gap) / 2; list.push({ money: true, x: x0, y: R.y + h * 0.85, w: mw, h }, { pickFoe: true, x: x0 + mw + gap, y: R.y + h * 0.85, w: mw, h });
   list.push({ event: "carrier", x: x0, y: R.y + h * 1.85, w: mw, h }, { body: true, x: x0 + mw + gap, y: R.y + h * 1.85, w: mw, h });   // the match events (🛸: the carrier); the body in the middle
-  list.push({ v3d: true, x: x0, y: R.y + h * 2.85, w: W - U * 0.06, h });   // the 3D view (view3d)
+  list.push({ v3d: true, x: x0, y: R.y + h * 2.85, w: mw, h }, { raidFilm: true, x: x0 + mw + gap, y: R.y + h * 2.85, w: mw, h });   // the 3D view (view3d); 🎬: the new raid's film, to try
+
   return list;
 }
 function testRowBottom() { const c = testChips(); const m = c[c.length - 1]; return m.y + m.h; }   // (the second row's chips are as low)
@@ -5560,11 +5561,11 @@ function drawTestChips() {
   const T = TEST_TXT[LANG] || TEST_TXT.he;
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = textDir();
   for (const c of testChips()) {
-    const on = c.v3d ? view3d.on : c.body ? testBody() != null || testNoStar() : c.event ? !!carrier : c.pickFoe ? testState.pickFoe || !!testFoeShip() : c.money ? testState.money : testState.foe === c.foe, col = c.v3d ? "#7ef0c8" : c.body ? "#c9a5fc" : c.event ? "#8fb4ff" : c.pickFoe ? "#ff6ad5" : c.money ? "#ffd166" : c.foe === "fight" ? "#ff8a6a" : c.foe === "safe" ? "#7dffb0" : "#7cc8ff";
+    const on = c.raidFilm ? cine.on && cine.raid : c.v3d ? view3d.on : c.body ? testBody() != null || testNoStar() : c.event ? !!carrier : c.pickFoe ? testState.pickFoe || !!testFoeShip() : c.money ? testState.money : testState.foe === c.foe, col = c.v3d ? "#7ef0c8" : c.body ? "#c9a5fc" : c.event ? "#8fb4ff" : c.pickFoe ? "#ff6ad5" : c.money ? "#ffd166" : c.foe === "fight" ? "#ff8a6a" : c.foe === "safe" ? "#7dffb0" : "#7cc8ff";
     ctx.fillStyle = on ? hexA(col, 0.22) : "rgba(10,12,32,0.8)"; ctx.strokeStyle = on ? col : "rgba(124,140,255,0.45)"; ctx.lineWidth = on ? 2.5 : 1.5;
     roundRect(c.x, c.y, c.w, c.h, c.h / 2); ctx.fill(); ctx.stroke();
     let f = Math.round(c.h * 0.42); ctx.font = `${on ? 800 : 600} ${f}px Rubik, Arial, sans-serif`;
-    const txt = c.v3d ? (view3d.on ? T.v3dOn + (view3d.state === "fail" ? " ⚠" : "") : T.v3dOff) : c.body && testNoStar() ? T.noBody : c.body ? (testBody() != null ? "🪐 " + bodyName(BODIES[testBody()]) : T.bodyRand) : c.event ? T.carrier : c.pickFoe ? (testState.pickFoe ? T.pickFoeOn : testFoeShip() ? "🤖 " + shipById(testFoeShip()).name : T.pickFoe) : c.money ? T.money : T[c.foe];
+    const txt = c.v3d ? (view3d.on ? T.v3dOn + (view3d.state === "fail" ? " ⚠" : "") : T.v3dOff) : c.body && testNoStar() ? T.noBody : c.body ? (testBody() != null ? "🪐 " + bodyName(BODIES[testBody()]) : T.bodyRand) : c.raidFilm ? T.raidFilm : c.event ? T.carrier : c.pickFoe ? (testState.pickFoe ? T.pickFoeOn : testFoeShip() ? "🤖 " + shipById(testFoeShip()).name : T.pickFoe) : c.money ? T.money : T[c.foe];
     while (f > 8 && ctx.measureText(txt).width > c.w - c.h * 0.5) { f--; ctx.font = `${on ? 800 : 600} ${f}px Rubik, Arial, sans-serif`; }
     ctx.fillStyle = on ? "#ffffff" : "#9fb4d8"; ctx.fillText(txt, c.x + c.w / 2, c.y + c.h / 2 + 1);
     hangar.cards.push({ test: c, x: c.x, y: c.y, w: c.w, h: c.h });
@@ -5573,6 +5574,7 @@ function drawTestChips() {
 }
 function testTap(c) {
   if (c.event === "carrier") { hangar.open = false; if (!carrier) startCarrier(true); audio.pop(); return; }   // set the carrier off now
+  if (c.raidFilm) { hangar.open = false; audio.pop(); playRaidFilm(); return; }   // the new raid, to try: its film, then its fighters
   if (c.v3d) { view3dSet(!view3d.on); audio.pop(); buzz(10); return; }
   if (c.body && testNoStar()) { testNoStarSet(false); return; }   // (a tap with no body: it is back)
   if (c.body) {   // the next body, now (from random: the one after the one in the middle); after the last, random again
@@ -14041,10 +14043,40 @@ function cineWatch(dt) {
   let why = null;
   if (cine.t > 2 && (!v.videoWidth || v.readyState < 2)) why = "film: no picture";
   else if (cine.t > 2 && cine.still > 1.5 && !v.ended) why = "film: stuck";
-  else if (cine.t > Math.min(len, 14)) why = "film: too long";
+  else if (cine.t > Math.min(len, cine.cap || 14)) why = "film: too long";
   if (why) { noteIssue(why); cine.done(); }
 }
 addEventListener("pointerdown", () => { if (cine.on && cine.done) cine.done(); }, true);   // (a tap anywhere skips the film)
+// ---- the new raid, to try (the test hangar's 🎬; the owner's film "Orbit Break Mothership Complete"): the mothership
+// comes out of the dark with a flash, its fighters peel off, and the camera dives through its lit hangar tunnel and out
+// the far end into space — played over the game (a tap skips it); as it ends, the raid's fighters are in the arena,
+// half at each player, as after the old carrier's film. If it is liked, it can take the old film's place in a match ----
+const RAID_FILM = "video/raid-mothership.mp4";
+function playRaidFilm() {
+  if (BOT || cine.on || game.stage !== "fly") { audio.nope(); return; }
+  const v = document.createElement("video");
+  v.src = RAID_FILM; v.playsInline = true; v.setAttribute("playsinline", ""); v.preload = "auto";
+  v.style.cssText = "position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;background:#000;z-index:50";   // (an upright film: it fills a phone held upright)
+  v.volume = MUTE.effects ? 0 : clamp(Math.max(VOL.effects, 0.15), 0, 1);
+  const done = () => { if (!cine.on) return; cine.on = false; cine.raid = false; cine.cap = 0; try { v.pause(); } catch (e) {} v.remove(); cine.el = null; last = performance.now(); raidFighters(); };
+  v.addEventListener("ended", done); v.addEventListener("error", done);
+  document.body.appendChild(v); cine.el = v; cine.on = true; cine.raid = true; cine.cap = 22; cine.done = done; cine.t = 0; cine.seen = -1; cine.still = 0;
+  game.thrust = null; game.stick = null; game.fire = [null, null, null, null];
+  v.play().catch(() => { v.muted = true; v.play().catch(done); });   // (sound blocked: play it silent)
+}
+// the raid's fighters, straight into the arena (no carrier film): half at each player, the pilots on the radio
+function raidFighters() {
+  if (game.stage !== "fly") return;
+  const C = CARRIER;
+  for (let i = 0; i < C.fighters; i++) {
+    const mineT = i % 2 === 0, tgt = mineT || !enemy.on ? "me" : enemy.remote ? null : "foe";
+    if (!tgt) continue;
+    const a = Math.random() * TAU, T = tgt === "foe" ? enemy : game, d = U * (1.6 + Math.random() * 0.8);
+    raiderBorn({ wx: (((T.x + Math.cos(a) * d) % WW) + WW) % WW, wy: (((T.y + Math.sin(a) * d) % WH) + WH) % WH, a, tgt });
+  }
+  C.lines.forEach(([at, line], k) => setTimeout(() => { if (game.stage === "fly") alienSay(line, "radio"); }, 600 + k * 1900));
+  playClip("audio/carrier/laser.ogg", false, 0.55);
+}
 // ---- the title screen (the main menu): the game's name, VEXAR, tap to start ----
 // where the title's parts go. A tall screen (a phone held upright, a folded Fold): one column, the name, then the shop
 // banner, then the dials. A wide or square screen (an opened Fold, a phone on its side): two columns above the dials,
