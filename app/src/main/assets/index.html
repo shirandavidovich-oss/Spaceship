@@ -13993,7 +13993,8 @@ function drawDials() {
 // until it ends or is tapped. Not in a game against another phone (that one cannot wait). Only the chosen film is
 // loaded (in the background); not loaded in time: just the game's own explosion ----
 const FILMS = { brass: "video/thul-explode.mp4", skarn: "video/skarn-explode.mp4", xeltar: "video/xeltar-explode.mp4",
-  orian: "video/orian-explode.mp4", cantor: "video/cantor-explode.mp4", mirage: "video/mirage-explode.mp4", lariat: "video/lariat-explode.mp4" };
+  orian: "video/orian-explode.mp4", cantor: "video/cantor-explode.mp4", mirage: "video/mirage-explode.mp4", lariat: "video/lariat-explode.mp4",
+  strata: "video/strata-explode.mp4", kiln: "video/kiln-explode.mp4" };   // (STRATA: torn open before a black hole, its pilot floating out; KILN: its gear core bursting, the pilot in the fire)
 const cine = { on: false, el: null, urls: {}, loading: {}, pick: null, shown: false };
 // a new game: choose this game's film (from the ships in it), and forget the last one
 function filmNewGame(ships) {
@@ -15334,7 +15335,7 @@ function beaconList() {
 // volley (14 frames at 24 fps, a shot on frames 0, 3, 6, 9 from the shoulder turrets in turn) and, close in, the armored
 // ram (19 frames at 20 fps: the lunge on frame 5, its hit window till frame 14; one hit, a shove). They are scattered
 // over the whole map when they leave the carrier, and hunt their player from there
-const RAID = { size: 1.0, hp: 100, speed: 1.0, accel: 1.3, turn: 2.4, cool: [2.2, 3.6], range: 2.5, dmg: 6, shotSpeed: 2.4, shotLife: 1.4,
+const RAID = { zSpeed: 1.8, zHit: 1.3, size: 1.0, hp: 100, speed: 1.0, accel: 1.3, turn: 2.4, cool: [2.2, 3.6], range: 2.5, dmg: 6, shotSpeed: 2.4, shotLife: 1.4,
   volley: { frames: 14, fps: 24, shots: [[0, 0], [3, 2], [6, 1], [9, 3]] }, ram: { frames: 19, fps: 20, lunge: 5, end: 14, near: 1.25, push: 1.8, dmg: 25, knock: 1.1, cool: 5 },
   muzzles: [[126, 125], [141, 125], [243, 125], [258, 125]], pivot: [191, 192], len: 298 };
 let carrier = null;          // { t, slot (0: I started it), launched, fx: [launch films] }
@@ -15498,7 +15499,7 @@ function updateCarrier(dt) {
 function raiderBorn(F) {
   raiders.push({ id: (BOT ? "b" : "p") + (++raidSeq), x: F.wx, y: F.wy, vx: Math.cos(F.a) * U * 0.2, vy: Math.sin(F.a) * U * 0.2,
     ang: Math.atan2(Math.cos(F.a), -Math.sin(F.a)), hp: RAID.hp, tgt: F.tgt, cool: RAID.cool[0] + Math.random() * (RAID.cool[1] - RAID.cool[0]), charge: -1, ram: -1, ramCool: 3, born: time,
-    orbit: { a: F.a, r: 1.3 + Math.random() * 1.2, w: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.3) } });
+    orbit: { a: F.a, r: 1.3 + Math.random() * 1.2, w: (Math.random() < 0.5 ? -1 : 1) * (0.25 + Math.random() * 0.3), dz: 0.4 + Math.random() * 0.7, wz: 0.3 + Math.random() * 0.4 }, z: 0, vz: 0 });
 }
 function raiderTarget(r) { return r.tgt === "foe" ? (enemy.on ? enemy : null) : game.dead ? null : game; }
 // my weapons against the raid's ships. Shots: raiderShot (in the shots' loop). Everything else that tests the enemy
@@ -15548,7 +15549,7 @@ function updateRaiders(dt) {
       if (r.ram >= 0) {
         const f0 = r.ram * M.fps; r.ram += dt; const f1 = r.ram * M.fps; face = Math.atan2(tx, -ty);
         if (f0 < M.lunge && f1 >= M.lunge) { const a = Math.atan2(tx, -ty); r.ang = a; r.vx = Math.sin(a) * M.push * U; r.vy = -Math.cos(a) * M.push * U; }   // (locked on: straight at them)
-        if (f1 >= M.lunge && f1 < M.end && !r.rammed && td < size * (0.5 + RAID.size * 0.5)) {
+        if (f1 >= M.lunge && f1 < M.end && !r.rammed && td < size * (0.5 + RAID.size * 0.5) && raidNearZ(r.z, T.z3)) {
           r.rammed = true; const nx = tx / (td || 1), ny = ty / (td || 1);
           if (r.tgt === "foe") { harmEnemy(M.dmg); if (!enemy.remote) { enemy.vx += nx * M.knock * U; enemy.vy += ny * M.knock * U; } }
           else { damageShip(M.dmg); game.vx += nx * M.knock * U; game.vy += ny * M.knock * U; }
@@ -15571,16 +15572,21 @@ function updateRaiders(dt) {
     r.x = wrapX(r.x + r.vx * dt); r.y = wrapY(r.y + r.vy * dt);
     const want = face != null ? face : Math.hypot(r.vx, r.vy) > U * 0.05 ? Math.atan2(r.vx, -r.vy) : r.ang;
     r.ang = turnToward(r.ang, want, RAID.turn * dt);
+    // flying in 3D: through the depth like any ship — after its player's depth, weaving a little above and below it as
+    // it circles (charging or ramming: straight to its depth); flat: on the one layer
+    const goal = !raid3d() ? 0 : T ? clamp((T.z3 || 0) + (r.charge >= 0 || r.ram >= 0 ? 0 : r.orbit.dz * Math.sin(time * r.orbit.wz + r.orbit.a)), -TILT3.far * 0.85, TILT3.near * 0.85) : r.z || 0;
+    const vzWant = clamp((goal - (r.z || 0)) * 1.5, -RAID.zSpeed, RAID.zSpeed);
+    r.vz = (r.vz || 0) + clamp(vzWant - (r.vz || 0), -3 * dt, 3 * dt); r.z = (r.z || 0) + r.vz * dt;
   }
   // the bolts: mine hurt their player; the other phone's are only shown
   for (let k = rshots.length - 1; k >= 0; k--) {
-    const b = rshots[k]; b.life += dt; b.x = wrapX(b.x + b.vx * dt); b.y = wrapY(b.y + b.vy * dt);
+    const b = rshots[k]; b.life += dt; b.x = wrapX(b.x + b.vx * dt); b.y = wrapY(b.y + b.vy * dt); b.z = (b.z || 0) + (b.vz || 0) * dt;
     if (b.life > RAID.shotLife) { rshots.splice(k, 1); continue; }
     if (!b.own) continue;
     const T = b.tgt === "foe" ? (enemy.on ? enemy : null) : game.dead ? null : game;
     if (!T) continue;
     const sc = b.tgt === "foe" ? enemyScale() : shipScale();
-    if (Math.hypot(wrapDelta(T.x - b.x, WW), wrapDelta(T.y - b.y, WH)) < size * 0.42 * sc) {
+    if (Math.hypot(wrapDelta(T.x - b.x, WW), wrapDelta(T.y - b.y, WH)) < size * 0.42 * sc && raidNearZ(b.z, T.z3)) {
       if (b.tgt === "foe") harmEnemy(RAID.dmg); else damageShip(RAID.dmg);
       burstAt(b.x, b.y, 8, ["#ff3b3b", "#ffffff", "#ff9a7a"], 0.3, 0.5); rshots.splice(k, 1);
     }
@@ -15593,8 +15599,9 @@ function updateRaiders(dt) {
 function raiderFire(r, ux, uy, mz = 0) {
   const size = shipSize() * RAID.size, c = Math.cos(r.ang), s = Math.sin(r.ang), M = RAID.muzzles[mz];
   const lx = (M[0] - RAID.pivot[0]) / RAID.len * size, ly = (M[1] - RAID.pivot[1]) / RAID.len * size, x = r.x + lx * c - ly * s, y = r.y + lx * s + ly * c, v = RAID.shotSpeed * U;
-  rshots.push({ x, y, vx: ux * v + r.vx * 0.3, vy: uy * v + r.vy * 0.3, life: 0, tgt: r.tgt, own: true });
-  if (enemy.remote) duelSend({ t: "rf", x: +(x / WW).toFixed(4), y: +(y / WH).toFixed(4), vx: +(ux * RAID.shotSpeed).toFixed(3), vy: +(uy * RAID.shotSpeed).toFixed(3) });
+  const T = raiderTarget(r), td = T ? Math.hypot(wrapDelta(T.x - x, WW), wrapDelta(T.y - y, WH)) || 1 : 1, vz = T && raid3d() ? ((T.z3 || 0) - (r.z || 0)) / (td / v) : 0;   // (3D: tipped to reach its player's depth as it gets there)
+  rshots.push({ x, y, z: r.z || 0, vz, vx: ux * v + r.vx * 0.3, vy: uy * v + r.vy * 0.3, life: 0, tgt: r.tgt, own: true });
+  if (enemy.remote) duelSend({ t: "rf", x: +(x / WW).toFixed(4), y: +(y / WH).toFixed(4), z: +(r.z || 0).toFixed(2), vz: +vz.toFixed(3), vx: +(ux * RAID.shotSpeed).toFixed(3), vy: +(uy * RAID.shotSpeed).toFixed(3) });
   if (Math.hypot(wrapDelta(x - game.x, WW), wrapDelta(y - game.y, WH)) < U * 2) playClip("audio/carrier/laser.ogg", false, 0.25);
 }
 function raiderBoom(x, y) {
@@ -15604,14 +15611,18 @@ function raiderBoom(x, y) {
 // one of my shots against the fighters: mine (hurt here) or theirs (told to their phone). True: it hit
 function raiderShot(s, Wp) {
   const size = shipSize(), r0 = size * RAID.size * 0.3 + (Wp.r || 0) * size * shotScale(s, Wp);
-  for (const r of raiders) if (Math.hypot(wrapDelta(r.x - s.x, WW), wrapDelta(r.y - s.y, WH)) < r0) { r.hp -= shotHit(s, Wp).dmg || Wp.dmg || 5; burstAt(s.x, s.y, 8, [Wp.color, "#ffffff"], 0.3, 0.5); return true; }
+  for (const r of raiders) if (Math.hypot(wrapDelta(r.x - s.x, WW), wrapDelta(r.y - s.y, WH)) < r0 && raidNearZ(s.z3, r.z)) { r.hp -= shotHit(s, Wp).dmg || Wp.dmg || 5; burstAt(s.x, s.y, 8, [Wp.color, "#ffffff"], 0.3, 0.5); return true; }
   for (const q of (duel.net && duel.net.rd) || []) {
     const x = q[1] * WW, y = q[2] * WH;
-    if (Math.hypot(wrapDelta(x - s.x, WW), wrapDelta(y - s.y, WH)) < r0) { duelSend({ t: "rh", id: q[0], d: shotHit(s, Wp).dmg || Wp.dmg || 5 }); burstAt(s.x, s.y, 8, [Wp.color, "#ffffff"], 0.3, 0.5); return true; }
+    if (Math.hypot(wrapDelta(x - s.x, WW), wrapDelta(y - s.y, WH)) < r0 && raidNearZ(s.z3, q[5])) { duelSend({ t: "rh", id: q[0], d: shotHit(s, Wp).dmg || Wp.dmg || 5 }); burstAt(s.x, s.y, 8, [Wp.color, "#ffffff"], 0.3, 0.5); return true; }
   }
   return false;
 }
-function raiderNet() { return raiders.length ? raiders.map((r) => [r.id, +(r.x / WW).toFixed(4), +(r.y / WH).toFixed(4), +r.ang.toFixed(2), r.charge >= 0 ? 1 : r.ram >= 0 ? 2 : 0]) : 0; }
+function raiderNet() { return raiders.length ? raiders.map((r) => [r.id, +(r.x / WW).toFixed(4), +(r.y / WH).toFixed(4), +r.ang.toFixed(2), r.charge >= 0 ? 1 : r.ram >= 0 ? 2 : 0, +(r.z || 0).toFixed(2)]) : 0; }
+// the raid in 3D: its fighters fly through the depth (this phone flying in 3D, or the computer's copy); a hit (a shot, a
+// bolt, a ram) only within RAID.zHit layers of depth of what it hits — flat, always
+function raid3d() { return BOT || view3d.on; }
+function raidNearZ(a, b) { return !(view3d.on && !BOT) || Math.abs((a || 0) - (b || 0)) < RAID.zHit; }
 // ---- drawing ----
 // a fighter's frame (the package's atlases at half size: 192 px cells, 4 across) at (x, y) screen, `len` long, turned `ang`
 function drawFighter(x, y, len, ang, view, anim, t, alpha = 1) {
@@ -15624,17 +15635,24 @@ function drawFighter(x, y, len, ang, view, anim, t, alpha = 1) {
   ctx.drawImage(img, sx, sy, 192, 192, -piv[0] * k, -piv[1] * k, 192 * k, 192 * k);
   ctx.restore();
 }
-function drawRaiders() {
-  const size = shipSize() * RAID.size;
-  for (const r of raiders) { const p = toScreen(r.x, r.y); drawFighter(p.x, p.y, size, r.ang, "top", r.ram >= 0 ? "ram" : r.charge >= 0 ? "volley" : "idle", r.ram >= 0 ? r.ram : r.charge >= 0 ? r.charge : time - r.born); }
-  for (const q of (duel.net && duel.net.rd) || []) { const p = toScreen(q[1] * WW, q[2] * WH); drawFighter(p.x, p.y, size, q[3], "top", q[4] === 2 ? "ram" : q[4] ? "volley" : "idle", q[4] === 2 ? (time % 0.95) : q[4] ? time % 0.58 : time); }
-  ctx.save(); ctx.lineCap = "round";
-  for (const b of rshots) {   // red bolts
-    const p = toScreen(b.x, b.y), v = Math.hypot(b.vx, b.vy) || 1, L = size * 0.35;
+// the fighters and their bolts. Flying in 3D: each as near or far as it is (bigger or smaller, dimmer far off), hidden
+// behind the star when deeper than it; pass "behind": those deeper than my ship (drawn before it), "front": the rest
+function drawRaiders(pass) {
+  const size = shipSize() * RAID.size, d3 = view3d.on && !BOT, zs = game.z3 || 0;
+  const mine = pass == null || !d3 ? () => true : (z) => (pass === "behind") === ((z || 0) < zs - 0.03);
+  const one = (x, y, z, draw) => {
+    if (!mine(z)) return;
+    const k = d3 ? depthScale(z || 0) : 1, c = d3 && bodyClipOut(z), p = toScreen(x, y);
+    ctx.save(); if (d3) { ctx.globalAlpha *= depthFade(z || 0); ctx.translate(p.x, p.y); ctx.scale(k, k); ctx.translate(-p.x, -p.y); }
+    try { draw(p); } finally { ctx.restore(); if (c) ctx.restore(); }
+  };
+  for (const r of raiders) one(r.x, r.y, r.z, (p) => drawFighter(p.x, p.y, size, r.ang, "top", r.ram >= 0 ? "ram" : r.charge >= 0 ? "volley" : "idle", r.ram >= 0 ? r.ram : r.charge >= 0 ? r.charge : time - r.born));
+  for (const q of (duel.net && duel.net.rd) || []) one(q[1] * WW, q[2] * WH, q[5], (p) => drawFighter(p.x, p.y, size, q[3], "top", q[4] === 2 ? "ram" : q[4] ? "volley" : "idle", q[4] === 2 ? (time % 0.95) : q[4] ? time % 0.58 : time));
+  for (const b of rshots) one(b.x, b.y, b.z, (p) => {   // red bolts
+    const v = Math.hypot(b.vx, b.vy) || 1, L = size * 0.35; ctx.lineCap = "round";
     ctx.strokeStyle = "rgba(255,60,60,0.9)"; ctx.lineWidth = Math.max(2, size * 0.045); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - b.vx / v * L, p.y - b.vy / v * L); ctx.stroke();
     ctx.strokeStyle = "#ffffff"; ctx.lineWidth = Math.max(1, size * 0.015); ctx.stroke();
-  }
-  ctx.restore();
+  });
 }
 // the film, in screen space (the zoom undone): the far glow, the star streaks in three depths, the hull on its own
 // sharp layer (fine projected strips, blurred along itself while it rushes past, shaded with distance, its lamps
@@ -19454,7 +19472,7 @@ function draw() {
     const swapping = trade.stage === "swapping" && !trade.fleet;
     drawCrate();
     drawKitFx("behind");
-    drawSonics(); drawRaiders(); drawEnemy(); drawPractice(); drawTraining("behind"); drawParts("behind"); drawShotsBehindBody("behind"); drawComets(); drawPinballs(); drawOrbitMines(); drawSnakes(); drawVaultFx(); drawHuskCreature(); drawParasites(); drawLightFx(); drawGhosts(); drawCorsairAim();
+    drawSonics(); drawRaiders("behind"); drawEnemy(); drawPractice(); drawTraining("behind"); drawParts("behind"); drawShotsBehindBody("behind"); drawComets(); drawPinballs(); drawOrbitMines(); drawSnakes(); drawVaultFx(); drawHuskCreature(); drawParasites(); drawLightFx(); drawGhosts(); drawCorsairAim();
     const myClip = !game.dead && bodyClipOut(game.z3);   // (my ship behind the body: hidden by it, all that goes with it)
     if (!game.dead) {
       drawTail(game.tail, S);
@@ -19510,6 +19528,7 @@ function draw() {
       }
     }
     if (myClip) ctx.restore();
+    drawRaiders("front");   // (the raid's fighters nearer than my ship: over it)
     coverBehind();   // (flying in 3D: a ship behind the body or the station, hidden by it where they overlap)
     drawShotsBehindBody("front"); drawRcs();
     drawPlasers();
@@ -21130,7 +21149,7 @@ function duelLink(event, data) {
   } else if (m.t === "pl") { duel.palLaunch = { x: m.x * WW, y: m.y * WH, ang: m.a };
   } else if (m.t === "pwh") { palHit();   // my wall stopped one of their shots (their phone saw it)
   } else if (m.t === "cv") { startCarrier(false);   // the other phone set off the carrier
-  } else if (m.t === "rf") { rshots.push({ x: m.x * WW, y: m.y * WH, vx: m.vx * U, vy: m.vy * U, life: 0, own: false });   // their fighter fired (only shown)
+  } else if (m.t === "rf") { rshots.push({ x: m.x * WW, y: m.y * WH, z: m.z || 0, vz: m.vz || 0, vx: m.vx * U, vy: m.vy * U, life: 0, own: false });   // their fighter fired (only shown)
   } else if (m.t === "rh") { const r = raiders.find((q) => q.id === m.id); if (r) { r.hp -= m.d; burstAt(r.x, r.y, 6, ["#ffffff", "#ff9a7a"], 0.25, 0.4); }   // their shot hit one of my fighters
   } else if (m.t === "lfree") { if (game.elasso) ropeBreak(false);   // their ship tore free of my LARIAT's rope
   } else if (m.t === "lcut") { if (game.elasso) ropeCut(false);   // their BORER's drill cut my LARIAT's rope round it
