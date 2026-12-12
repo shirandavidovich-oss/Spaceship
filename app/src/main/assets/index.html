@@ -3122,10 +3122,13 @@ cv.addEventListener("pointerdown", (e) => {
     if (!BOT && hitMenuShop(e.clientX, e.clientY)) { menuShop.press = 0.18; audio.pop(); buzz(15); setTimeout(() => shopOpen("ship"), 120); return; }   // the ship shop
     if (hitLang(e.clientX, e.clientY)) { setLang(LANG === "he" ? "en" : "he"); audio.pop(); buzz(10); return; }
     if (!BOT && server.on && hitAccount(e.clientX, e.clientY)) { showAccount(); audio.pop(); buzz(10); return; }   // the account: money on the server
+    if (!BOT && hitTutBtn(e.clientX, e.clientY)) { audio.pop(); buzz(15); tutStart(false); return; }   // 🎓: the tutorial again
     if (dialDown(e)) return;
+    if (!BOT && !tutSeen()) { tutStart(true); return; }   // the very first start: the tutorial first, then on into the game
     startFromTitle(); return;
   }
   if (game.stage === "fly" && trainTap(e.clientX, e.clientY)) return;   // the training: ✕, and its end's buttons
+  if (game.stage === "fly" && tutTap(e.clientX, e.clientY)) return;   // the tutorial: skip, next
   if (result.mode) { resultTap(e.clientX, e.clientY); return; }   // YOU WIN / GAME OVER: its buttons, and the gas kicks a letter
   if (trade.stage && tradeTap(e.clientX, e.clientY)) return;
   if (shop.open) { shopTap(e.clientX, e.clientY); return; }   // the station's shop
@@ -3158,7 +3161,7 @@ cv.addEventListener("pointerdown", (e) => {
   if (game.stage === "fly" && hitBreak(e.clientX, e.clientY)) { breakTap(); return; }   // held on LARIAT's rope: tap fast to break free
   // the right thumb on a fire button (hold to keep firing); the gear = magic
   if (game.stage === "fly" && trade.stage !== "swapping") {
-    if (hitMagic(e.clientX, e.clientY)) { game.magicFinger = e.pointerId; useMagic(whichMagic(e.clientX)); return; }
+    if (hitMagic(e.clientX, e.clientY)) { game.magicFinger = e.pointerId; useMagic(whichMagic(e.clientX)); if (tut.on) tut.magic = true; return; }
     const b = hitFire(e.clientX, e.clientY);
     if (b) {
       game.fire[b.i] = e.pointerId; buzz(8);
@@ -3414,7 +3417,7 @@ function update(dt) {
     else if (game.docked) { const DS = dockedStation(), L = stationLook(DS), P = stationWorld(DS, L.dock[0], L.dock[1]); game.x = P.x; game.y = P.y; game.vx = game.vy = 0; game.docked.t += dt; game.fire = [null, null, null, null]; game.thrust = null; }   // in the station
     else { flyShip(dt); updateMagic(dt); thulBoost(dt); }
     updateEnemy(dt); updateWeapons(dt); if (!game.dead) updateCrate(dt);
-    updateGear(dt); updatePractice(dt); updateTrain(dt); updateShop(dt); updateComets(dt); updatePinballs(dt); updateOrbitMines(dt); updateSnake(dt); updateTilt3(dt); updateRcs(dt); updateVault(dt); updateCorsair(dt); updatePaddles(dt); updateLightFx(dt); updateHusk(dt);
+    updateGear(dt); updatePractice(dt); updateTrain(dt); updateTut(dt); updateShop(dt); updateComets(dt); updatePinballs(dt); updateOrbitMines(dt); updateSnake(dt); updateTilt3(dt); updateRcs(dt); updateVault(dt); updateCorsair(dt); updatePaddles(dt); updateLightFx(dt); updateHusk(dt);
   }
   updateTrade(dt);
   updateDuel(dt);
@@ -5326,6 +5329,7 @@ function updateTilt3(dt) {
     game.q3 = Q3.norm(q);
     const A = Q3.toAngles(game.q3);
     game.ang = A.ang; game.p3 = A.p; game.r3 = A.r;
+    if (tut.on) tutTurn(pitch, yaw, roll);   // (the tutorial: how far each stick has turned it)
   }
   game.q3e = [game.ang, game.p3 || 0, game.r3 || 0];
 }
@@ -6159,6 +6163,268 @@ function trainExit() {
   const back = train.prev3d; train.on = false; train.done = null; train.rings = []; train.gems = []; train.tgts = [];
   toTitle(); if (!back && view3d.on) view3dSet(false);
   train.menu = true; train.sel = Math.min(10, train.lvl + 1);
+}
+// ======================================================================
+//  THE TUTORIAL (the first time the game is started; again from the title's 🎓): a short guided tour, flying alone
+//  (no enemy, the 3D view on). First the screen, part by part — the health bar, the fleet and the money, the map, the
+//  view buttons — each lit while the rest dims; then the controls, from a ship seen from above with the thumbs that fly
+//  it; then each move to try: the engine, turning, a double flip, a roll, tilting into the depth, levelling, firing,
+//  the second weapon, the magic. A move done right: a chime and a big green ✓, and on to the next. A skip button is on
+//  the card at every step. Done or skipped, it is not shown again by itself (TUT_KEY)
+// ======================================================================
+const TUT_KEY = "orbitTutDone";
+const tut = { on: false, i: 0, t: 0, ok: 0, acc: {}, prev3d: false, first: false, btns: [], magic: false, deadT: 0 };
+function tutSeen() { try { return LS.getItem(TUT_KEY) === "1"; } catch (e) { return true; } }
+const TWO_PI = Math.PI * 2;
+// the steps. target: what is lit (circles { x, y, r } or boxes { x, y, w, h }); demo: the ship-from-above panel
+// (and which stick it shows); need: a move to try (its progress 0..1 from tut.acc); when: shown only if true
+const TUT_STEPS = [
+  { id: "hi", demo: "spin",
+    he: ["ברוכים הבאים ל-Orbit Break!", "הדרכה קצרה על המסך ועל השליטה בחללית. אפשר לדלג עליה בכל רגע."],
+    en: ["Welcome to Orbit Break!", "A short tour of the screen and of flying your ship. You can skip it at any moment."] },
+  { id: "hp", target: () => [{ x: U * 0.04 - 8, y: U * 0.05 - 8, w: hpBarW() + 16, h: Math.max(12, U * 0.032) + 16 }],
+    he: ["מד החיים", "כמה חיים נשארו לחללית. כל פגיעה מורידה ממנו, וכשהוא מתרוקן — החללית מתפוצצת."],
+    en: ["Your health", "How much life your ship has left. Every hit takes some away; when it runs out, the ship blows up."] },
+  { id: "fleet", target: () => { const R = hudLeftRect(), y0 = U * 0.05 + Math.max(12, U * 0.032) + 6; return [{ x: R.x + 4, y: y0, w: R.w - 8, h: Math.max(U * 0.08, R.h - y0) }]; },
+    he: ["הצי והכסף", "החלליות שלך והכסף שצברת. לחיצה על שורת החלליות מחליפה בין החללית שלך, כל הצי שלך והצי של היריב."],
+    en: ["Your fleet and money", "Your ships and the money you have earned. Tapping the row of ships switches between your ship, your whole fleet and the enemy's."] },
+  { id: "map", target: () => { const M = mapBox(); return [{ x: M.x - 6, y: M.y - 6, w: M.w + 12, h: M.h + 12 }]; },
+    he: ["המפה", "כל החלל במבט אחד: הכוכב באמצע, החללית שלך והיריב. החלל נסגר על עצמו — יוצאים בצד אחד וחוזרים מהצד השני."],
+    en: ["The map", "All of space at a glance: the star in the middle, your ship and the enemy. Space wraps round — fly out one side and you come back in the other."] },
+  { id: "views", target: () => { const V = viewBtns(); return [{ x: V.v3.x, y: V.v3.y, r: V.v3.r * 1.3 }, { x: V.cam.x, y: V.cam.y, r: V.cam.r * 1.3 }]; }, when: () => { try { const V = viewBtns(); return !!(V && V.v3 && V.cam); } catch (e) { return false; } },
+    he: ["תלת-ממד ומצלמה", "מעבר בין תצוגה שטוחה לתלת-ממד, ובחירת מצלמה. בתלת-ממד החלל הוא קובייה עם עומק — אפשר לטוס מעל ומתחת לכוכב."],
+    en: ["3D and the camera", "Switch between the flat view and 3D, and pick a camera. In 3D space is a cube with depth — you can fly over and under the star."] },
+  { id: "controls", demo: "sticks", target: () => { const t = thrustButton(), f = fireButtons()[0]; return [{ x: t.x, y: t.y, r: t.r * 1.25 }, { x: f.x, y: f.y, r: f.r * 1.25 }]; },
+    he: ["שתי אגודלים", "האגודל השמאלי על כפתור המנוע: לחיצה — מנוע, גרירה — סיבוב והתהפכות. האגודל הימני על כפתור הירי: לחיצה — ירי, גרירה — גלגול והטיה. עכשיו ננסה כל תנועה."],
+    en: ["Two thumbs", "Left thumb on the engine button: press — engine, drag — turn and flip. Right thumb on the fire button: press — fire, drag — roll and tilt. Now let's try each move."] },
+  { id: "engine", demo: "engine", stick: "L", need: () => (tut.acc.e || 0) / 1.2, target: () => { const t = thrustButton(); return [{ x: t.x, y: t.y, r: t.r * 1.25 }]; },
+    he: ["המנוע", "לחצו והחזיקו את כפתור המנוע. החללית טסה לכיוון שהאף שלה מצביע."],
+    en: ["The engine", "Press and hold the engine button. The ship flies the way its nose points."] },
+  { id: "yaw", demo: "yaw", stick: "L", drag: [1, 0], need: () => (tut.acc.yaw || 0) / Math.PI, target: () => { const t = thrustButton(); return [{ x: t.x, y: t.y, r: t.r * 1.25 }]; },
+    he: ["סיבוב", "גררו את כפתור המנוע ימינה או שמאלה — החללית מסתובבת במקום. סובבו אותה חצי סיבוב."],
+    en: ["Turning", "Drag the engine button left or right — the ship turns on the spot. Turn it half way round."] },
+  { id: "flip", demo: "flip", stick: "L", drag: [0, -1], need: () => Math.abs(tut.acc.flip || 0) / (2 * TWO_PI), target: () => { const t = thrustButton(); return [{ x: t.x, y: t.y, r: t.r * 1.25 }]; },
+    he: ["סלטה כפולה", "גררו את כפתור המנוע למעלה והחזיקו — האף יורד לתוך המסך והחללית מתהפכת. עשו שתי סלטות מלאות ברצף!"],
+    en: ["A double flip", "Drag the engine button up and hold — the nose dives into the screen and the ship flips over. Do two full flips in a row!"] },
+  { id: "roll", demo: "roll", stick: "R", drag: [1, 0], need: () => Math.abs(tut.acc.roll || 0) / TWO_PI, target: () => { const f = fireButtons()[0]; return [{ x: f.x, y: f.y, r: f.r * 1.25 }]; },
+    he: ["גלגול", "גררו את כפתור הירי ימינה או שמאלה — החללית מתגלגלת סביב עצמה. עשו גלגול מלא."],
+    en: ["Rolling", "Drag the fire button left or right — the ship rolls round its length. Do one full roll."] },
+  { id: "tilt", demo: "tilt", stick: "R", drag: [0, -1], need: () => (tut.acc.tilt || 0) / (Math.PI / 2), target: () => { const f = fireButtons()[0]; return [{ x: f.x, y: f.y, r: f.r * 1.25 }]; },
+    he: ["הטיה לעומק", "גררו את כפתור הירי למעלה או למטה — האף נוטה לתוך המסך או אליכם, וכך עם המנוע טסים לעומק החלל: כחול — לפני הכוכב, אדום — מאחוריו."],
+    en: ["Tilting into the depth", "Drag the fire button up or down — the nose tips into the screen or toward you, so with the engine you fly into the depth: blue — in front of the star, red — behind it."] },
+  { id: "level", need: () => (tut.acc.lv ? 1 : 0), target: () => { const b = levelButton(); return [{ x: b.x, y: b.y, r: b.r * 1.3 }]; }, when: () => view3d.on,
+    he: ["איפוס", "התבלבלתם? לחיצה על כפתור האיפוס מיישרת את החללית בחזרה. לחיצה ארוכה עליו נועלת את האף על היריב ל-8 שניות (ואז דקה של טעינה). נסו לחיצה קצרה."],
+    en: ["Reset", "Lost your way? A tap on the reset button levels the ship again. A long press locks the nose onto the enemy for 8 seconds (then a minute to recharge). Try a tap."] },
+  { id: "fire", demo: "fire", stick: "R", need: () => (tut.acc.f || 0) / 0.6, target: () => { const f = fireButtons()[0]; return [{ x: f.x, y: f.y, r: f.r * 1.25 }]; },
+    he: ["ירי", "לחצו על כפתור הירי בלי לגרור — החללית יורה. החזיקו כדי להמשיך לירות."],
+    en: ["Firing", "Press the fire button without dragging — the ship fires. Hold it to keep firing."] },
+  { id: "fire2", need: () => (tut.acc.f2 || 0) / 0.3, when: () => fireButtons().some((b) => b.i === 1), target: () => { const f = fireButtons().find((b) => b.i === 1); return [{ x: f.x, y: f.y, r: f.r * 1.3 }]; },
+    he: ["הנשק השני", "לכל חללית נשק שני משלה, עם הטבעת שמראה מתי הוא טעון. נסו אותו."],
+    en: ["The second weapon", "Every ship has a second weapon of its own; its ring shows when it is loaded. Try it."] },
+  { id: "magic", need: () => (tut.magic ? 1 : 0), when: () => !!magicOf(shipById(game.ship)), target: () => { const b = magicButton(); return [{ x: b.x, y: b.y, r: b.r * 1.3 }]; },
+    he: ["הקסם", "הכוח המיוחד של החללית — לכל חללית קסם אחר. הטבעת סביב הכפתור מתמלאת כשהוא מוכן. נסו אותו!"],
+    en: ["The magic", "Your ship's special power — every ship has a different one. The ring round the button fills when it is ready. Try it!"] },
+  { id: "shield", when: () => !!myGear().act, target: () => { const b = shieldButton(); return [{ x: b.x, y: b.y, r: b.r * 1.3 }]; },
+    he: ["המגן", "מגן שעוצר פגיעות לכמה שניות. שמרו אותו לרגע הנכון."],
+    en: ["The shield", "A shield that stops hits for a few seconds. Save it for the right moment."] },
+  { id: "bye", demo: "spin", end: true,
+    he: ["מוכנים לקרב!", "סיימתם את ההדרכה. אפשר לחזור אליה מתי שרוצים בכפתור 🎓 במסך הפתיחה."],
+    en: ["Ready to fight!", "You've finished the tour. You can come back to it any time with the 🎓 button on the title screen."] },
+];
+const TUT_UI = { he: { skip: "דלג ✕", next: "הבא ›", go: "בואו נשחק ›", well: "כל הכבוד!", try: "נסו עכשיו", of: "מתוך" },
+  en: { skip: "Skip ✕", next: "Next ›", go: "Let's play ›", well: "Well done!", try: "Try it now", of: "of" } };
+function tutUi(k) { return (TUT_UI[LANG] || TUT_UI.en)[k]; }
+function tutSteps() { return TUT_STEPS.filter((S) => { try { return !S.when || S.when(); } catch (e) { return false; } }); }
+// start it: alone in space, 3D on, a ship with a magic. first: the first time (then on into the game), else back to the title
+function tutStart(first) {
+  audio.wake(); preloadSounds();
+  const S = shipById(game.ship);
+  if (!S || !S.anim || !magicOf(S)) { const all = hangarShips().filter((s) => magicOf(s)), L = all.length ? all : hangarShips(); game.ship = L[Math.floor(Math.random() * L.length)].id; }
+  stopMatch(); result.mode = null; picker.open = false; camp.over = false; camp.mine = [game.ship]; enemy.on = false;
+  train.on = false; train.menu = false;
+  tut.prev3d = view3d.on; if (!view3d.on) view3dSet(true);
+  placeShip(); game.stage = "fly"; game.t = 0; game.dead = 0; game.pick = false; game.arriveT = 1; game.zoom = 1;
+  game.p3 = game.z3 = game.vz3 = game.r3 = 0; game.q3 = null; game.hp = SHIP_HP;
+  if (!cosmos.chosen) { setBody(pickBody(cosmos.body), false); cosmos.started = true; cosmos.chosen = true; }
+  try { fillAmmo(); } catch (e) {}
+  game.magicCool = 0; game.magicCool2 = 0;
+  tut.on = true; tut.first = !!first; tut.i = 0; tutEnter();
+  audio.whoosh(); buzz(30);
+}
+function tutEnter() { tut.t = 0; tut.ok = 0; tut.acc = {}; tut.magic = false; game.level3 = false; }
+function tutNext() {
+  const L = tutSteps(), cur = L.indexOf(TUT_STEPS[tut.i]), nx = L[cur + 1];
+  if (!nx) { tutEnd(); return; }
+  tut.i = TUT_STEPS.indexOf(nx); tutEnter(); audio.pop(); buzz(10);
+}
+function tutEnd() {
+  try { LS.setItem(TUT_KEY, "1"); } catch (e) {}
+  tut.on = false;
+  if (!tut.prev3d && view3d.on) view3dSet(false);
+  if (tut.first) startFromTitle(); else toTitle();
+}
+// its moves, as the ship really turns (updateTilt3): which stick turned it, and how far
+function tutTurn(pitch, yaw, roll) {
+  if (!tut.on) return;
+  const Y = game.yaw3, T = game.tilt3, A = tut.acc;
+  if (Y && Y.axis === "yaw") A.yaw = (A.yaw || 0) + Math.abs(yaw);
+  if (Y && Y.axis === "tilt") A.flip = (A.flip || 0) + pitch;
+  if (T && T.axis === "roll") A.roll = (A.roll || 0) + roll;
+  if (T && T.axis === "tilt") A.tilt = (A.tilt || 0) + Math.abs(pitch);
+}
+function updateTut(dt) {
+  if (!tut.on || BOT) return;
+  if (game.stage !== "fly") { tut.on = false; return; }
+  tut.t += dt; enemy.on = false;
+  if (game.dead) { game.pick = false; return; }   // (a crash: back in a moment, as in the training)
+  const S = TUT_STEPS[tut.i], A = tut.acc;
+  if (thrusting()) A.e = (A.e || 0) + dt;
+  if (game.level3) A.lv = 1;
+  if (game.fire[0] != null && !(game.tilt3 && game.tilt3.axis)) A.f = (A.f || 0) + dt;
+  if (game.fire[1] != null) A.f2 = (A.f2 || 0) + dt;
+  if (S.need && !tut.ok && S.need() >= 0.999) {   // done right: the chime and the ✓, then on
+    tut.ok = time; buzz(60);
+    audio.tone(660, 0.14, "sine", 0.14, 1); audio.tone(880, 0.14, "sine", 0.14, 1, 0.11); audio.tone(1320, 0.32, "sine", 0.16, 1, 0.22);
+  }
+  if (tut.ok && time - tut.ok > 1.5) tutNext();
+}
+// a tap on the card's buttons (skip, next); anything else goes on to the game's controls
+function tutTap(x, y) {
+  if (!tut.on) return false;
+  for (const B of tut.btns) if (x > B.x - 6 && x < B.x + B.w + 6 && y > B.y - 6 && y < B.y + B.h + 6) {
+    if (B.act === "skip") { audio.pop(); tutEnd(); } else if (B.act === "next") { const S = TUT_STEPS[tut.i]; if (S.end) { audio.pop(); tutEnd(); } else tutNext(); }
+    return true;
+  }
+  return false;
+}
+// ---- drawing: the dimmed screen with the lit parts, the card (its ship-from-above panel, its words, its buttons) ----
+function drawTut() {
+  tut.btns = [];
+  if (!tut.on || game.stage !== "fly" || BOT) return;
+  const S = TUT_STEPS[tut.i], txt = S[LANG] || S.en, rtl = LANG === "he", L = tutSteps(), n = L.indexOf(S) + 1;
+  let tg = []; try { tg = S.target ? S.target() || [] : []; } catch (e) { tg = []; }
+  const practice = !!S.need, pulse = 0.5 + 0.5 * Math.sin(time * 5);
+  ctx.save();
+  // the dim, with holes where the lit parts are
+  ctx.fillStyle = `rgba(2,4,14,${practice ? 0.3 : 0.62})`; ctx.beginPath(); ctx.rect(0, 0, W, H);
+  for (const T of tg) { if (T.r) { ctx.moveTo(T.x + T.r, T.y); ctx.arc(T.x, T.y, T.r, 0, TAU); } else roundRectPath(T.x, T.y, T.w, T.h, Math.min(14, T.h / 2)); }
+  ctx.fill("evenodd");
+  ctx.strokeStyle = `rgba(255,214,90,${0.55 + 0.45 * pulse})`; ctx.lineWidth = 3 + 2 * pulse;
+  for (const T of tg) { ctx.beginPath(); if (T.r) ctx.arc(T.x, T.y, T.r + 3 * pulse, 0, TAU); else roundRectPath(T.x - 2 * pulse, T.y - 2 * pulse, T.w + 4 * pulse, T.h + 4 * pulse, Math.min(14, T.h / 2)); ctx.stroke(); }
+  // where the card goes: practice — at the top, small (the ship stays in sight); else away from what is lit
+  const f = Math.max(13, Math.round(U * 0.042)), cw = Math.min(W * 0.92, U * 1.25), pad = f * 0.9, demoH = S.demo ? Math.min(cw * 0.42, H * 0.2) : 0;
+  ctx.font = `500 ${f}px Rubik, Arial, sans-serif`; ctx.direction = rtl ? "rtl" : "ltr";
+  const lines = wrapLines(txt[1], cw - pad * 2), titleH = f * 1.5, bodyH = lines.length * f * 1.32, btnH = f * 2.1;
+  const ch = pad + titleH + (demoH ? demoH + pad * 0.6 : 0) + bodyH + pad * 0.6 + (practice ? f * 0.9 + pad * 0.5 : 0) + btnH + pad;
+  const tgMid = tg.length ? tg.reduce((a, T) => a + T.y + (T.h || 0) / 2, 0) / tg.length : H;
+  const cy = practice ? Math.max(U * 0.2, H * 0.14) : tgMid < H * 0.45 ? Math.min(H - ch - U * 0.05, Math.max(tgMid + U * 0.16, H * 0.3)) : Math.max(U * 0.05, Math.min(H * 0.16, tgMid - ch - U * 0.12));
+  const cx = (W - cw) / 2;
+  ctx.fillStyle = "rgba(10,14,34,0.94)"; ctx.strokeStyle = "rgba(255,214,90,0.7)"; ctx.lineWidth = 2;
+  roundRect(cx, cy, cw, ch, f * 0.9); ctx.fill(); ctx.stroke();
+  let y = cy + pad;
+  // the step count and the skip button
+  ctx.textBaseline = "middle"; ctx.font = `600 ${Math.round(f * 0.72)}px Rubik, Arial, sans-serif`; ctx.fillStyle = "#9fb4d8";
+  ctx.textAlign = rtl ? "right" : "left"; ctx.direction = "ltr";
+  ctx.fillText(rtl ? `${L.length} / ${n}` : `${n} / ${L.length}`, rtl ? cx + cw - pad : cx + pad, y + f * 0.35);
+  const sk = tutUi("skip"); ctx.font = `700 ${Math.round(f * 0.78)}px Rubik, Arial, sans-serif`; ctx.direction = rtl ? "rtl" : "ltr";
+  const skw = ctx.measureText(sk).width + f * 1.2, skx = rtl ? cx + pad * 0.6 : cx + cw - pad * 0.6 - skw, sky = y - f * 0.25;
+  ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.2; roundRect(skx, sky, skw, f * 1.2, f * 0.6); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "#dfe7ff"; ctx.textAlign = "center"; ctx.fillText(sk, skx + skw / 2, sky + f * 0.62);
+  tut.btns.push({ act: "skip", x: skx, y: sky, w: skw, h: f * 1.2 });
+  // the title
+  ctx.textAlign = rtl ? "right" : "left"; ctx.font = `800 ${Math.round(f * 1.15)}px Rubik, Arial, sans-serif`; ctx.fillStyle = "#ffd65a";
+  ctx.fillText(txt[0], rtl ? cx + cw - pad : cx + pad, y + f * 1.25); y += titleH;
+  // the ship from above
+  if (demoH) { tutDemo(S, cx + pad, y, cw - pad * 2, demoH); y += demoH + pad * 0.6; }
+  // the words
+  ctx.font = `500 ${f}px Rubik, Arial, sans-serif`; ctx.fillStyle = "#e8eeff";
+  for (const l of lines) { ctx.fillText(l, rtl ? cx + cw - pad : cx + pad, y + f * 0.66); y += f * 1.32; }
+  y += pad * 0.6;
+  // a move to try: its progress
+  if (practice) {
+    const k = clamp(S.need(), 0, 1), bw = cw - pad * 2;
+    ctx.fillStyle = "rgba(255,255,255,0.1)"; roundRect(cx + pad, y, bw, f * 0.55, f * 0.27); ctx.fill();
+    ctx.fillStyle = tut.ok ? "#5be37d" : "#ffd65a"; roundRect(rtl ? cx + pad + bw * (1 - k) : cx + pad, y, Math.max(f * 0.55, bw * k), f * 0.55, f * 0.27); ctx.fill();
+    y += f * 0.9 + pad * 0.5;
+  }
+  // the button: next (or, on a move to try, the hint until it is done)
+  const nb = S.end ? tutUi("go") : practice && !tut.ok ? tutUi("try") : practice ? tutUi("well") : tutUi("next");
+  ctx.font = `800 ${Math.round(f * 0.95)}px Rubik, Arial, sans-serif`;
+  const bw = Math.max(ctx.measureText(nb).width + f * 2.2, cw * 0.4), bx = cx + (cw - bw) / 2, by = y;
+  const live = !practice;
+  ctx.fillStyle = live ? "#ffd65a" : tut.ok ? "rgba(91,227,125,0.25)" : "rgba(255,214,90,0.12)"; roundRect(bx, by, bw, btnH, btnH / 2); ctx.fill();
+  if (!live) { ctx.strokeStyle = tut.ok ? "#5be37d" : "rgba(255,214,90,0.5)"; ctx.lineWidth = 1.5; ctx.stroke(); }
+  ctx.fillStyle = live ? "#1a1300" : tut.ok ? "#5be37d" : "#ffd65a"; ctx.textAlign = "center"; ctx.fillText(nb, bx + bw / 2, by + btnH / 2 + 1);
+  if (live) tut.btns.push({ act: "next", x: bx, y: by, w: bw, h: btnH });
+  // done right: a big green ✓ over the ship
+  if (tut.ok) {
+    const a = time - tut.ok, k = ease(Math.min(1, a / 0.35)), fade = 1 - clamp((a - 1.1) / 0.4, 0, 1), R = U * 0.16 * (0.6 + 0.4 * k);
+    const p = toScreen(game.x, game.y), gx = W / 2, gy = Math.min(H * 0.62, cy + ch + R * 1.6);
+    ctx.globalAlpha = fade; ctx.fillStyle = "rgba(20,120,60,0.85)"; ctx.beginPath(); ctx.arc(gx, gy, R, 0, TAU); ctx.fill();
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = R * 0.16; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(gx - R * 0.45, gy + R * 0.02); ctx.lineTo(gx - R * 0.1, gy + R * 0.36 * k); ctx.lineTo(gx + R * 0.48 * k, gy - R * 0.36 * k); ctx.stroke();
+    ctx.globalAlpha = 1; void p;
+  }
+  ctx.restore();
+}
+function roundRectPath(x, y, w, h, r) { ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+// the panel: the ship seen from above doing the move, and the stick with a thumb showing how
+function tutDemo(S, x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = "rgba(4,8,24,0.9)"; ctx.strokeStyle = "rgba(124,140,255,0.35)"; ctx.lineWidth = 1; roundRect(x, y, w, h, h * 0.12); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  const t = tut.t, sticks = S.demo === "sticks", shipX = sticks ? x + w / 2 : S.stick === "L" ? x + w * 0.62 : S.stick === "R" ? x + w * 0.38 : x + w / 2, shipY = y + h / 2, sz = h * 0.62;
+  let ang = 0, pitch = 0, roll = 0;
+  if (S.demo === "spin" || sticks) ang = t * 0.6;
+  if (S.demo === "yaw") ang = Math.sin(t * 1.3) * 1.4;
+  if (S.demo === "flip") pitch = (t * 2.4) % TWO_PI;
+  if (S.demo === "roll") roll = (t * 2.4) % TWO_PI;
+  if (S.demo === "tilt") pitch = Math.sin(t * 1.6) * 0.8;
+  if (S.demo === "engine" || S.demo === "fire") ang = 0;
+  ctx.save(); ctx.translate(shipX, shipY);
+  if (S.demo === "engine") {   // the flame behind it
+    const fl = sz * (0.35 + 0.1 * Math.sin(t * 30)), g = ctx.createLinearGradient(0, sz * 0.3, 0, sz * 0.3 + fl);
+    g.addColorStop(0, "rgba(140,220,255,0.95)"); g.addColorStop(1, "rgba(60,120,255,0)"); ctx.fillStyle = g;
+    ctx.beginPath(); ctx.moveTo(-sz * 0.08, sz * 0.3); ctx.lineTo(sz * 0.08, sz * 0.3); ctx.lineTo(0, sz * 0.3 + fl); ctx.closePath(); ctx.fill();
+  }
+  if (S.demo === "fire") {   // shots flying ahead
+    ctx.fillStyle = "#ffe27a"; for (let i = 0; i < 3; i++) { const d = ((t * 1.8 + i / 3) % 1) * h * 0.55 + sz * 0.45; ctx.beginPath(); ctx.arc(0, -d, Math.max(2, sz * 0.035), 0, TAU); ctx.fill(); }
+  }
+  ctx.rotate(ang);
+  let drew = false;
+  try { if (view3d.lib && view3d.state === "ready" && view3d.lib.ready(game.ship)) { ctx.scale(sz, sz); view3d.lib.draw(ctx, game.ship, ang, roll, pitch); drew = true; } } catch (e) {}
+  if (!drew) {   // (no 3D model yet: an arrow-shaped ship, squashed by its tilt and roll)
+    ctx.scale(Math.max(0.1, Math.abs(Math.cos(roll))), Math.max(0.1, Math.abs(Math.cos(pitch))));
+    ctx.fillStyle = "#9fb4d8"; ctx.beginPath(); ctx.moveTo(0, -sz * 0.45); ctx.lineTo(sz * 0.3, sz * 0.35); ctx.lineTo(0, sz * 0.2); ctx.lineTo(-sz * 0.3, sz * 0.35); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+  // the sticks: a ring with a thumb dot in it, dragged the way the move asks
+  const stick = (sx, sy, r, dir, label, col) => {
+    ctx.strokeStyle = hexA(col, 0.8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx, sy, r, 0, TAU); ctx.stroke();
+    const k = dir ? Math.sin(t * 2.2) * 0.5 + 0.5 : 0, dx = dir ? dir[0] * r * 0.75 * k : 0, dy = dir ? dir[1] * r * 0.75 * k : 0;
+    if (dir) {   // an arrow the way to drag
+      ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + dir[0] * r * 1.25, sy + dir[1] * r * 1.25); ctx.stroke();
+      if (dir[0] && S.demo !== "flip" && S.demo !== "tilt") { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx - dir[0] * r * 1.25, sy - dir[1] * r * 1.25); ctx.stroke(); }
+    }
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(sx + dx, sy + dy, r * 0.42, 0, TAU); ctx.fill();
+    if (label) { ctx.font = `700 ${Math.round(r * 0.62)}px Rubik, Arial, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = "#cfd8ff"; ctx.fillText(label, sx, sy + r * 1.15); }
+  };
+  const r = h * 0.17;
+  if (sticks) {
+    stick(x + w * 0.14, y + h * 0.42, r, null, LANG === "he" ? "מנוע" : "engine", "#7fd1ff");
+    stick(x + w * 0.86, y + h * 0.42, r, null, LANG === "he" ? "ירי" : "fire", "#ffb86b");
+  } else if (S.stick === "L") stick(x + w * 0.2, y + h * 0.42, r, S.drag || null, null, "#7fd1ff");
+  else if (S.stick === "R") stick(x + w * 0.8, y + h * 0.42, r, S.drag || null, null, "#ffb86b");
+  ctx.restore();
+}
+// the title's 🎓: the tutorial again (next to the language button)
+function tutBtn() { const b = langBtn(); return { x: b.x + b.w + U * 0.025, y: b.y, w: b.h * 1.25, h: b.h }; }
+function hitTutBtn(x, y) { const b = tutBtn(); return x > b.x - 6 && x < b.x + b.w + 6 && y > b.y - 6 && y < b.y + b.h + 6; }
+function drawTutBtn() {
+  const b = tutBtn(); ctx.save();
+  ctx.fillStyle = "rgba(10,12,32,0.8)"; ctx.strokeStyle = "rgba(255,214,90,0.7)"; ctx.lineWidth = 1.5; roundRect(b.x, b.y, b.w, b.h, b.h / 2); ctx.fill(); ctx.stroke();
+  ctx.font = `${Math.round(b.h * 0.6)}px Rubik, Arial, sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("🎓", b.x + b.w / 2, b.y + b.h / 2 + 1);
+  ctx.restore();
 }
 function updateTrain(dt) {
   if (!train.on || BOT) return;
@@ -19591,7 +19857,9 @@ function draw() {
   if (game.stage === "title" && !shop.open) { drawTitle(); drawMenuShop(); drawMenuTrain(); drawDials(); drawLangBtn(); drawAccountBtn(); }   // (the ship shop covers it)
   if (game.stage === "title" && !shop.open) drawTrainMenu();
   if (picker.open || camp.over) drawLangBtn();   // (switch the language while choosing a ship, too)
-  if (hangar.open && !picker.open && !camp.over) { if (THREE_SHIPS) drawFleetBtn(); }   // in the hangar's second header row (the language button left the hangar: title and ship picker only)
+  if (hangar.open && !picker.open && !camp.over) { if (THREE_SHIPS) drawFleetBtn(); }
+  if (game.stage === "title" && !shop.open && !train.menu) drawTutBtn();   // the tutorial again
+  drawTut();   // the tutorial's card, over everything   // in the hangar's second header row (the language button left the hangar: title and ship picker only)
 }
 
 // the planet in the middle of space (Star Control's melee planet)
